@@ -1,0 +1,137 @@
+---
+title: Compare budgets against a saved timesheet
+description: Keep a completed report across kernel restarts and compare budgets in Mercury without running the original calculation again.
+---
+
+Would a budget of 120 or 150 dollars cover this week's work? We want to change
+the budget without recalculating the timesheet, even after a kernel restart.
+
+Putting expensive code above the widgets avoids repeating it on widget changes.
+A new kernel still has to run that cell. For a slow report, save the result
+outside the notebook and load it there instead.
+
+## Compare two budgets
+
+Create an empty folder and save these two files in it. The timesheet covers
+45 minutes at 120 dollars per hour and 30 minutes at 90 dollars per hour.
+We store the cost in cents.
+
+**`revision.txt`**
+
+```text
+week-01
+```
+
+**`report.json`**
+
+```json
+{
+  "revision": "week-01",
+  "state": "succeeded",
+  "result": { "minutes": 75, "totalCents": 13500 }
+}
+```
+
+Create `budget.ipynb` in the same folder. This example uses Mercury 3.2.13
+in the notebook environment. Start a new cell at each `# %%`. Load the files
+above the select widget so changing the budget only reruns the balance
+and comparison cells.
+
+```python
+# %%
+import json
+from pathlib import Path
+
+import mercury as mr
+
+# %%
+revision = Path("revision.txt").read_text().strip()
+report = json.loads(Path("report.json").read_text())
+if report["revision"] != revision or report["state"] != "succeeded":
+    raise ValueError("Check the original timesheet and wait for its result")
+cost = report["result"]["totalCents"]
+
+# %%
+budget = mr.Select(label="Budget (USD)", choices=["120", "150"], value="120")
+
+# %%
+balance = int(budget.value) * 100 - cost
+print(f"Budget remaining: {balance / 100:.2f} USD")
+
+# %%
+comparison = mr.Scenarios(
+    inputs={"Budget (USD)": budget},
+    outputs={"Balance (USD)": f"{balance / 100:.2f}"},
+    key=f"timesheet-{revision}",
+)
+```
+
+Run `mercury budget.ipynb` from that folder.
+
+1. Leave the budget at 120. Click **Save** and name the scenario **Plan 120**.
+2. Select 150. Once the balance updates, save **Plan 150**.
+3. Click **Compare** and select both plans. With 135 dollars in costs,
+   the first plan is 15 dollars short and the second has 15 dollars left.
+
+[Scenarios](/docs/control/scenarios/) stores snapshots in the current browser.
+The app URL and the revision in the key determine which comparisons you see.
+A fresh kernel reads the original cost from the report on disk.
+
+To check what happens if you open the wrong timesheet, change the ID in
+`revision.txt` and restart the kernel. The notebook stops before showing a
+budget. Restore `week-01` to continue.
+
+## Generate the report outside the notebook
+
+You can also try the same notebook with the output of a separate worker.
+This lets you close the notebook while a slow calculation finishes.
+Download `first-python-batch.zip` from the
+[Primitive Systems Python batch example](https://github.com/primitivesystemsdev/examples/releases/tag/python-batch-0e1ad15e).
+It uses Python 3.11+ and SQLite. The sample totals two time entries and
+ignores a duplicate. No account or worker service is needed.
+
+In Bash or Zsh on macOS or Linux, run these commands beside the download.
+Stop if any step fails.
+
+```bash
+printf '%s  %s\n' 'cb04fa31bd7037adbb9f428e6e82195ad35a80854304b832aead75340e2ae076' first-python-batch.zip | shasum -a 256 -c - &&
+  mkdir -m 700 budget-demo &&
+  python3 -ISB -m zipfile -e first-python-batch.zip budget-demo &&
+  cd budget-demo/first-python-batch
+```
+
+Review the README and the two rates in `first_worker/model.py`.
+Prepare a request and keep its ID next to the future notebook.
+
+```bash
+mkdir -m 700 ../viewer &&
+  revision=$(python3 -EBS run_batch.py prepare) &&
+  printf '%s\n' "$revision" > ../viewer/revision.txt &&
+  echo "$revision"
+```
+
+If you change terminals, return to `budget-demo/first-python-batch` and
+restore the original ID with `revision=$(cat ../viewer/revision.txt)`.
+
+Only if you approve this input and calculation, run this once.
+
+```bash
+python3 -EBS run_batch.py approve "$revision"
+```
+
+If the reply is lost, run `python3 -EBS -m first_worker receipt` in the
+same directory. Check the original revision. If it differs or the state is
+unclear, stop and check the README. Do not approve again.
+
+For a pending request, run one worker, then save the completed report.
+The notebook can stay closed.
+
+```bash
+python3 -EBS run_batch.py work "$revision" &&
+  python3 -EBS run_batch.py status "$revision" > ../viewer/report.json
+```
+
+From the original folder, copy just `budget.ipynb` into `budget-demo/viewer`.
+Keep the worker's revision ID and result there. Run `mercury budget.ipynb`
+from the viewer folder. The balances are the same. The new
+revision gives you a fresh set of scenarios without replacing the first set.
