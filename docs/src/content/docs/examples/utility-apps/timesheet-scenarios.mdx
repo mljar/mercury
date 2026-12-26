@@ -119,16 +119,47 @@ Only if you approve this input and calculation, run this once.
 python3 -EBS run_batch.py approve "$revision"
 ```
 
-If the reply is lost, run `python3 -EBS -m first_worker receipt` in the
-same directory. Check the original revision. If it differs or the state is
-unclear, stop and check the README. Do not approve again.
+If you miss a reply, wait for the earlier process to stop and run
+`python3 -EBS -m first_worker receipt` here. Check the revision against
+`../viewer/revision.txt`. If they differ or the state is unclear, stop
+and check the README. Do not approve again.
 
-For a pending request, run one worker, then save the completed report.
-The notebook can stay closed.
+**Pending?** Run one worker. If the receipt already says `succeeded`,
+skip this command and save the report below.
 
 ```bash
-python3 -EBS run_batch.py work "$revision" &&
-  python3 -EBS run_batch.py status "$revision" > ../viewer/report.json
+python3 -EBS run_batch.py work "$revision"
+```
+
+**Succeeded?** Read the saved result from the same folder. This checks the
+revision and state before making the complete file visible to the notebook.
+An existing report stays in place.
+
+```bash
+report=$(python3 -EBS run_batch.py status "$revision") &&
+  printf '%s\n' "$report" | python3 -ISB -c '
+import json
+import sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+viewer = Path("../viewer")
+raw = sys.stdin.buffer.read()
+report = json.loads(raw)
+revision = (viewer / "revision.txt").read_text().strip()
+if report["revision"] != revision or report["state"] != "succeeded":
+    raise SystemExit("Check the original revision and wait for the result.")
+
+target = viewer / "report.json"
+with NamedTemporaryFile(dir=viewer) as draft:
+    draft.write(raw)
+    draft.flush()
+    try:
+        target.hardlink_to(draft.name)
+    except FileExistsError:
+        if target.is_symlink() or not target.is_file() or target.read_bytes() != raw:
+            raise SystemExit("Keep the existing report. Check the viewer folder.") from None
+'
 ```
 
 From the original folder, copy just `budget.ipynb` into `budget-demo/viewer`.
